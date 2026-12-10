@@ -1,0 +1,54 @@
+name: Sonepar-Metallnotiz
+
+# Reads the quote of the day from the public Sonepar Metallnotiz page and stores it in metallnotiz.json.
+# Sonepar publishes the day's quote shortly after midnight (German time). Times below are UTC; they cover
+# winter and summer time: several looks during the night, then a few through the day as confirmation.
+on:
+  schedule:
+    - cron: '40 22 * * *'
+    - cron: '10,40 23 * * *'
+    - cron: '40 0,2,4 * * *'
+    - cron: '40 8-20/4 * * *'
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/metallnotiz.yml
+      - .github/scripts/sonepar-metallnotiz.cjs
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sonepar-metallnotiz
+  cancel-in-progress: false
+
+jobs:
+  lesen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - name: Ist ein Blick auf die Sonepar-Seite faellig?
+        id: plan
+        run: node .github/scripts/sonepar-metallnotiz.cjs metallnotiz.json --decide
+      - name: Browser-Steuerung installieren
+        if: steps.plan.outputs.due == '1'
+        run: npm install --no-save --no-package-lock --no-audit --no-fund playwright-core@1.63.0
+      - name: Sonepar-Seite lesen
+        id: lesen
+        if: steps.plan.outputs.due == '1'
+        env:
+          PW_CHANNEL: chrome
+        run: node .github/scripts/sonepar-metallnotiz.cjs metallnotiz.json
+      - name: Veroeffentlichen
+        # only the repository's main line publishes; a run on any other branch just reports what it read
+        if: steps.lesen.outputs.commit != '' && (github.event_name == 'schedule' || github.ref_name == github.event.repository.default_branch)
+        env:
+          MSG: ${{ steps.lesen.outputs.commit }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add metallnotiz.json
+          if [ -f verlauf.csv ]; then git add verlauf.csv; fi
+          git commit --quiet -m "$MSG"
+          git push --quiet origin "HEAD:refs/heads/${GITHUB_REF_NAME}"
