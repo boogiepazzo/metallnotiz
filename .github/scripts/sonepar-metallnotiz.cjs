@@ -3,7 +3,7 @@
 
    Opens the public Sonepar Metallnotiz page in a normal browser, the way a visitor does, and writes the
    copper and aluminium quote of the day (EUR/100 kg) together with its date into a small JSON file.
-   The cable app (index.html) reads that file in the background.
+   The cable app (kabeleinkauf-moi.html) reads that file in the background.
 
    Usage:  node sonepar-metallnotiz.cjs <path/metallnotiz.json> [--decide] [--force]
      --decide  only report whether a visit to the page is due (no browser is started)
@@ -11,7 +11,7 @@
 
    The file is only rewritten when there is something worth publishing: a new or corrected quote, a
    confirmation after RECHECK_HOURS, or - while there is no quote for today - a sign of life every
-   HEARTBEAT_HOURS. Any doubt about what the page shows ends with exit code 1 and leaves the file as it is. */
+   HEARTBEAT_HOURS, and one morning look from 06:00 German time each day. Any doubt about what the page shows ends with exit code 1 and leaves the file as it is. */
 'use strict';
 const fs = require('fs'), path = require('path');
 
@@ -135,7 +135,10 @@ async function visit(prev, today){
   const prev = readPrev(), now = new Date(), today = berlinDay(now);
   // today's quote is in: confirm every RECHECK_HOURS. Not in: look at every run during the night (it appears shortly after midnight), later every HEARTBEAT_HOURS.
   const wait = !prev ? 0 : prev.date === today ? RECHECK_HOURS : berlinHour(now) < 7 ? 0.2 : HEARTBEAT_HOURS;
-  const due = FLAG('force') || !prev || hoursSince(prev.checkedAt) >= wait;
+  // morning look: one fresh visit from 06:00 German time each day, even when the night already brought today's quote
+  const chk = prev && new Date(prev.checkedAt), hour = berlinHour(now);
+  const morning = !!prev && hour >= 6 && hour < 10 && !(berlinDay(chk) === today && berlinHour(chk) >= 6);
+  const due = FLAG('force') || !prev || morning || hoursSince(prev.checkedAt) >= wait;
   console.log(due ? 'Besuch der Sonepar-Seite ist faellig.' : `Notierung ${prev.date} wurde vor ${hoursSince(prev.checkedAt).toFixed(1)} h geprueft - kein Besuch noetig.`);
   out('due', due ? '1' : '0');
   if (FLAG('decide') || !due) return;
@@ -144,7 +147,7 @@ async function visit(prev, today){
   if (!q){
     if (!prev) throw new Doubt(`keine Notierung in den letzten ${LOOKBACK_DAYS} Tagen gefunden`);
     note(`Keine neue Notierung fuer ${today}; es gilt weiter ${prev.date}: Cu ${prev.cuText} / Al ${prev.alText}`);
-    if (hoursSince(prev.checkedAt) >= HEARTBEAT_HOURS){ write(Object.assign({}, prev, {checkedAt: stamp})); out('commit', `Geprueft ${stamp}: weiter ${prev.date}`); }
+    if (morning || hoursSince(prev.checkedAt) >= HEARTBEAT_HOURS){ write(Object.assign({}, prev, {checkedAt: stamp})); out('commit', `Geprueft ${stamp}: weiter ${prev.date}`); }
     return;
   }
   for (const [k, lo, hi] of [['cu', 300, 6000], ['al', 80, 1500]]){
@@ -154,7 +157,7 @@ async function visit(prev, today){
   if (prev && q.date < prev.date) throw new Doubt(`gelesene Notierung (${q.date}) ist aelter als die veroeffentlichte (${prev.date})`);
   const same = !!prev && prev.date === q.date && prev.cu === q.cu && prev.al === q.al;
   note(`${same ? 'Bestaetigt' : prev && prev.date === q.date ? 'Korrigiert' : 'Neu'}: Sonepar ${q.date} Cu ${q.cuText} / Al ${q.alText} (${q.basis})`);
-  if (same && q.date !== today && hoursSince(prev.checkedAt) < HEARTBEAT_HOURS) return;      // still the old quote: no need to publish every look
+  if (same && q.date !== today && !morning && hoursSince(prev.checkedAt) < HEARTBEAT_HOURS) return;      // still the old quote: no need to publish every look
   write({source: PAGE_URL, quote: 'Tagesaktuelle Notierung (SME/SAN), EUR/100 kg', date: q.date, cu: q.cu, al: q.al, cuText: q.cuText, alText: q.alText,
     basis: q.basis, firstSeenAt: same && prev.firstSeenAt || stamp, checkedAt: stamp});
   if (!same){
